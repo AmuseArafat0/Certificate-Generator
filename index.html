@@ -427,11 +427,17 @@ html.hz-paused .card-title::before{
     <label for="sessionName">Session name <span>(goes into the <code>session</code> column on every row)</span></label>
     <input type="text" id="sessionName" value="AI Tools and Side Income" placeholder="e.g. AI Tools and Side Income" />
   </div>
+  <div class="session-field">
+    <label for="videoName">Video name <span>(goes into the <code>video</code> column when the CSV has none &middot; type here to force it on every row)</span></label>
+    <input type="text" id="videoName" value="AI Tools &amp; Side Income Workshop" placeholder="e.g. AI Tools &amp; Side Income Workshop" />
+  </div>
 </div>
 
 <button class="gen-btn" id="generateBtn" disabled>
   Generate Certificate File <span class="arrow">&#8594;</span>
 </button>
+
+<div class="error-msg" id="genErr"></div>
 
 <div class="status-bar" id="statusBar">
   <div class="spinner"></div>
@@ -461,11 +467,9 @@ html.hz-paused .card-title::before{
 /* ── TEMPLATES ─────────────────────────────────────────────────────── */
 var T = {
   // NEW FORMAT — country_code / number_without_country_code / phone_number headers.
-  // phoneMap tells generate() which output columns hold the cleaned phone parts.
   sunday_morning: {
     cols: ['Name','country_code','number_without_country_code','phone_number',
            'video','certlink','notes','datetime','session','brname','faqdoc','bonus','pg','link'],
-    phoneMap: { cc: 'country_code', national: 'number_without_country_code', full: 'phone_number' },
     k: {
       video:    'AI Tools & Side Income Workshop',
       certlink: 'https://verify.certx.in/submit/c31c780d-7e1f-4e7f-8daa-72deb544c620',
@@ -561,7 +565,7 @@ var T = {
 };
 
 /* ── STATE ─────────────────────────────────────────────────────────── */
-var mainData = null, chosenDay = null, blobs = [], sessionEdited = false;
+var mainData = null, chosenDay = null, blobs = [], sessionEdited = false, videoEdited = false, mainFields = [];
 
 /* ── ELEMENTS ──────────────────────────────────────────────────────── */
 function $(id){ return document.getElementById(id); }
@@ -610,6 +614,7 @@ function handleFile(file) {
       }
       res.data.forEach(function(r){ r.__ph = pickField(r, PHONE_KEYS); r.__cc = pickField(r, CC_KEYS); });
       mainData = res.data;
+      mainFields = res.meta.fields || [];
       uploadZone.classList.add('has-file');
       uploadIcon.textContent = '📄';
       uploadChip.classList.add('show');
@@ -620,7 +625,7 @@ function handleFile(file) {
         '<div class="stat"><div class="stat-val">' + res.meta.fields.length + '</div><div class="stat-key">Columns</div></div>' +
         '<div class="stat"><div class="stat-val">' + mb + ' MB</div><div class="stat-key">File Size</div></div>';
       setStep(1,'done'); setStep(2,'active');
-      syncSessionBox();
+      syncSessionBox(); syncVideoBox();
       checkReady();
     },
     error: function(e){ showErr(uploadErr, 'Parse error: ' + e.message); }
@@ -633,7 +638,7 @@ document.querySelectorAll('.session-btn').forEach(function(btn){
     document.querySelectorAll('.session-btn').forEach(function(b){ b.classList.remove('selected'); });
     btn.classList.add('selected');
     chosenDay = btn.dataset.day;
-    syncSessionBox();
+    syncSessionBox(); syncVideoBox();
     if (mainData) setStep(1, 'done');
     setStep(2,'done'); setStep(3,'active');
     checkReady();
@@ -658,9 +663,26 @@ function syncSessionBox() {
   box.value = val;
 }
 
+// These 4 columns are MANDATORY in every output file, whichever session is picked.
+var MANDATORY_COLS = ['country_code', 'number_without_country_code', 'phone_number', 'video'];
+var DEFAULT_VIDEO  = 'AI Tools & Side Income Workshop';
+$('videoName').addEventListener('input', function(){ videoEdited = true; });
+function syncVideoBox() {
+  var box = $('videoName');
+  if (!box || videoEdited) return;
+  var val = DEFAULT_VIDEO;
+  if (mainData) {
+    for (var i = 0; i < mainData.length; i++) {
+      var v = mainData[i]['video'];
+      if (v != null && String(v).trim() !== '') { val = String(v).trim(); break; }
+    }
+  }
+  box.value = val;
+}
+
 /* ── HEADER ALIASES (old + new CSV formats) ─────────────────────────── */
 function normKey(s){ return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
-var PHONE_KEYS = ['phone', 'numberwithoutcountrycode', 'phonenumber'];   // priority order
+var PHONE_KEYS = ['phone', 'numberwithoutcountrycode', 'phonenumber', 'mobile', 'mobilenumber', 'phoneno'];   // priority order
 var CC_KEYS    = ['countrycode'];                                        // CountryCode / country_code
 function pickField(row, keys) {
   for (var ki = 0; ki < keys.length; ki++) {
@@ -802,8 +824,18 @@ function generate() {
   // Deep-clone the template so we never mutate the original T object
   var tpl = JSON.parse(JSON.stringify(T[chosenDay]));
   var maxBytes = 2 * 1024 * 1024;
-  // Which output columns carry the cleaned phone parts (old: CountryCode/Phone, new: country_code/number_without_country_code/phone_number)
-  var pm = tpl.phoneMap || { cc: 'CountryCode', national: 'Phone', full: null };
+  hideErr($('genErr'));
+  // country_code / number_without_country_code / phone_number / video are mandatory in EVERY output:
+  // append whichever the template doesn't already have (old sessions keep their own columns too).
+  MANDATORY_COLS.forEach(function(c){ if (tpl.cols.indexOf(c) === -1) tpl.cols.push(c); });
+  function present(list){ return list.filter(function(c){ return tpl.cols.indexOf(c) !== -1; }); }
+  var ccCols   = present(['CountryCode', 'country_code']),
+      natCols  = present(['Phone', 'number_without_country_code']),
+      fullCols = present(['phone_number']);
+  // Video: CSV value wins per row; typed value in the box only forces itself if the user edited it.
+  var boxVideo   = String($('videoName').value || '').trim();
+  var typedVideo = videoEdited ? boxVideo : '';
+  tpl.k['video'] = boxVideo || tpl.k['video'] || DEFAULT_VIDEO;
 
   // If the uploaded CSV has a certlink column, read the first non-empty value
   // and use it as the fallback default — overriding the hardcoded template link.
@@ -843,6 +875,8 @@ function generate() {
           out[c] = tpl.nameBlank ? '' : (r['Name'] != null && String(r['Name']).trim() !== '' ? r['Name'] : (tpl.nameDefault != null ? tpl.nameDefault : ''));
         } else if (c === 'session' && typedSession) {
           out[c] = typedSession;
+        } else if (c === 'video' && typedVideo) {
+          out[c] = typedVideo;
         } else if (r[c] != null && String(r[c]).trim() !== '') {
           // Always prefer value from the uploaded CSV file
           out[c] = r[c];
@@ -870,15 +904,23 @@ function generate() {
       var key = info.cc + '-' + info.phone;
       if (seenPhones[key]) return;                          // remove duplicate
       seenPhones[key] = true;
-      r[pm.cc]       = info.cc;                             // split-out calling code
-      r[pm.national] = info.phone;                          // India → RIGHT(…,10)
-      if (pm.full) r[pm.full] = info.phone;                 // new format: phone_number
+      ccCols.forEach(function(c){ r[c] = info.cc; });       // split-out calling code
+      natCols.forEach(function(c){ r[c] = info.phone; });   // India → RIGHT(…,10)
+      fullCols.forEach(function(c){ r[c] = info.phone; });  // phone_number
       delete r.__ph; delete r.__cc;
       if (info.type === 'intl') intlKept++;
       cleaned.push(r);
     });
     rows = cleaned;
     var dupesRemoved = totalBefore - rows.length - invalidRemoved;
+
+    // Nothing survived cleaning → say so loudly instead of showing an empty "Ready to Download".
+    if (!rows.length) {
+      statusBar.classList.remove('show');
+      showErr($('genErr'), 'No valid rows: all ' + totalBefore + ' rows were removed (' + invalidRemoved +
+        ' invalid phone numbers). Columns found in your CSV: ' + (mainFields.join(', ') || 'none') + '.');
+      return;
+    }
 
     statusText.textContent = 'Finalising…';
     var labels = {
@@ -915,12 +957,14 @@ function generate() {
       tpl.cols.forEach(function(c) {
         if (c === 'Name') {
           row[c] = tpl.nameBlank ? '' : (mainRow['Name'] != null && String(mainRow['Name']).trim() !== '' ? mainRow['Name'] : (tpl.nameDefault != null ? tpl.nameDefault : 'there'));
-        } else if (c === pm.national || c === pm.full) {
+        } else if (natCols.indexOf(c) !== -1 || fullCols.indexOf(c) !== -1) {
           row[c] = phone;
-        } else if (c === pm.cc) {
+        } else if (ccCols.indexOf(c) !== -1) {
           row[c] = '91';
         } else if (c === 'session' && typedSession) {
           row[c] = typedSession;
+        } else if (c === 'video' && typedVideo) {
+          row[c] = typedVideo;
         } else if (mainRow[c] != null && String(mainRow[c]).trim() !== '') {
           // Use value from the CSV if available
           row[c] = mainRow[c];
@@ -934,7 +978,7 @@ function generate() {
 
     // Remove these org phones from the regular pool
     var splitRows = rows.filter(function(r) {
-      return orgPhones.indexOf(String(r[pm.national]).trim()) === -1;
+      return orgPhones.indexOf(String(r[natCols[0]]).trim()) === -1;
     });
     // Every output file also carries the 2 fixed org rows (plus the header),
     // so reserve their byte cost when deciding how many parts to split into —
