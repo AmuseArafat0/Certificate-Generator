@@ -412,6 +412,13 @@ html.hz-paused .card-title::before{
       <div class="session-check"></div>
       <div class="session-icon">📆</div>
       <div class="session-name">Tuesday</div>
+      <div class="session-cols">certlink · wel<br>linkedinpage · message · brname</div>
+    </button>
+
+    <button class="session-btn" data-day="tuesday_yt">
+      <div class="session-check"></div>
+      <div class="session-icon">▶️</div>
+      <div class="session-name">Tuesday · YouTube</div>
       <div class="session-cols">certlink · ylink<br>message · dmus · session</div>
     </button>
 
@@ -533,7 +540,22 @@ var T = {
       session:      'AI Tools and Side Income'
     }
   },
+  // Tuesday — layout taken from the sample output file: Name blank, no Allow*/session columns.
   tuesday: {
+    cols: ['Name','CountryCode','Phone','certlink','wel','linkedinpage','message','brname'],
+    k: {
+      CountryCode:  '91',
+      certlink:     'https://verify.certx.in/submit/c31c780d-7e1f-4e7f-8daa-72deb544c620',
+      wel:          'Do not Miss Out on Your Bonus worth 1799 rs.!',
+      linkedinpage: 'https://www.linkedin.com/company/be10x-in/',
+      message:      'Your special bonus will only be processed once we receive your DM.',
+      brname:       'be10X',
+      video:        'AI Tools & Side Income Workshop'
+    },
+    nameBlank: true
+  },
+  // Previous Tuesday layout (YouTube link + DM text), kept as its own option.
+  tuesday_yt: {
     cols: ['Name','CountryCode','Phone','AllowBroadcast','AllowSMS',
            'certlink','ylink','message','dmus','session'],
     k: {
@@ -653,7 +675,7 @@ $('sessionName').addEventListener('input', function(){ sessionEdited = true; });
 function syncSessionBox() {
   var box = $('sessionName');
   if (!box || sessionEdited || !chosenDay) return;
-  var t = T[chosenDay], val = t.k.session || '';
+  var t = T[chosenDay], val = t.k.session || 'AI Tools and Side Income';
   if (t.sessionFromCsv && mainData) {
     for (var i = 0; i < mainData.length; i++) {
       var v = mainData[i]['session'];
@@ -666,6 +688,19 @@ function syncSessionBox() {
 // These 4 columns are MANDATORY in every output file, whichever session is picked.
 var MANDATORY_COLS = ['country_code', 'number_without_country_code', 'phone_number', 'video'];
 var DEFAULT_VIDEO  = 'AI Tools & Side Income Workshop';
+function withMandatory(cols) {
+  cols = cols.slice();
+  var hasCC = cols.indexOf('CountryCode') !== -1 || cols.indexOf('country_code') !== -1;
+  var need = MANDATORY_COLS.filter(function(c){
+    if (cols.indexOf(c) !== -1) return false;
+    if (c === 'country_code' && hasCC) return false;   // CountryCode already is the country-code column
+    return true;
+  });
+  var at = cols.indexOf('Phone');
+  if (at === -1) return cols.concat(need);
+  // Name, CountryCode, Phone, number_without_country_code, phone_number, video, …rest as is
+  return cols.slice(0, at + 1).concat(need).concat(cols.slice(at + 1));
+}
 $('videoName').addEventListener('input', function(){ videoEdited = true; });
 function syncVideoBox() {
   var box = $('videoName');
@@ -826,8 +861,8 @@ function generate() {
   var maxBytes = 2 * 1024 * 1024;
   hideErr($('genErr'));
   // country_code / number_without_country_code / phone_number / video are mandatory in EVERY output:
-  // append whichever the template doesn't already have (old sessions keep their own columns too).
-  MANDATORY_COLS.forEach(function(c){ if (tpl.cols.indexOf(c) === -1) tpl.cols.push(c); });
+  // inserted right after Phone (same layout as the agreed sample); every other column stays as it was.
+  tpl.cols = withMandatory(tpl.cols);
   function present(list){ return list.filter(function(c){ return tpl.cols.indexOf(c) !== -1; }); }
   var ccCols   = present(['CountryCode', 'country_code']),
       natCols  = present(['Phone', 'number_without_country_code']),
@@ -929,6 +964,7 @@ function generate() {
       sunday_evening:   'Sunday_Evening',
       monday:           'Monday',
       tuesday:          'Tuesday',
+      tuesday_yt:       'Tuesday_YouTube',
       thursday:         'Thursday'
     };
     var dayLabel = labels[chosenDay];
