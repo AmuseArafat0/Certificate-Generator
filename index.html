@@ -380,6 +380,13 @@ html.hz-paused .card-title::before{
   <div class="card-title">Select Session</div>
   <div class="session-grid">
 
+    <button class="session-btn" data-day="sunday_morning">
+      <div class="session-check"></div>
+      <div class="session-icon">🌄</div>
+      <div class="session-name">Sunday Morning</div>
+      <div class="session-cols">certlink · notes · datetime · video<br>session · brname · faqdoc<br>bonus · pg · link</div>
+    </button>
+
     <button class="session-btn" data-day="sunday_afternoon">
       <div class="session-check"></div>
       <div class="session-icon">🌅</div>
@@ -453,6 +460,28 @@ html.hz-paused .card-title::before{
 <script>
 /* ── TEMPLATES ─────────────────────────────────────────────────────── */
 var T = {
+  // NEW FORMAT — country_code / number_without_country_code / phone_number headers.
+  // phoneMap tells generate() which output columns hold the cleaned phone parts.
+  sunday_morning: {
+    cols: ['Name','country_code','number_without_country_code','phone_number',
+           'video','certlink','notes','datetime','session','brname','faqdoc','bonus','pg','link'],
+    phoneMap: { cc: 'country_code', national: 'number_without_country_code', full: 'phone_number' },
+    k: {
+      video:    'AI Tools & Side Income Workshop',
+      certlink: 'https://verify.certx.in/submit/c31c780d-7e1f-4e7f-8daa-72deb544c620',
+      notes:    'https://link.be10x.in/be10X-AI-Tools-Claude-Side-Income-Notes',
+      datetime: '',                                   // filled from last Sunday's date if CSV has none
+      session:  'Claude Powered AI Tools & Side Income Workshop',
+      brname:   'be10X',
+      faqdoc:   'https://link.be10x.in/AI-Tools-Workshop-Post-WS-FAQs',
+      bonus:    'special bonus worth Rs. 1799.',
+      pg:       'Tag @be10x while posting your certificate.',
+      link:     'https://link.be10x.in/wisprflow4'
+    },
+    nameDefault: 'there',
+    datetimeFromSunday: true,
+    sessionFromCsv: true
+  },
   sunday_afternoon: {
     cols: ['Name','CountryCode','Phone','AllowBroadcast','AllowSMS',
            'certlink','notes','datetime','brname','faqdoc','bonus','session'],
@@ -532,7 +561,7 @@ var T = {
 };
 
 /* ── STATE ─────────────────────────────────────────────────────────── */
-var mainData = null, chosenDay = null, blobs = [];
+var mainData = null, chosenDay = null, blobs = [], sessionEdited = false;
 
 /* ── ELEMENTS ──────────────────────────────────────────────────────── */
 function $(id){ return document.getElementById(id); }
@@ -572,6 +601,14 @@ function handleFile(file) {
     header: true, skipEmptyLines: true,
     complete: function(res) {
       if (!res.data.length) { showErr(uploadErr, 'CSV is empty.'); return; }
+      // Accept both header styles: Phone/CountryCode (old) and
+      // number_without_country_code/phone_number/country_code (new).
+      var hasPhoneCol = (res.meta.fields || []).some(function(f){ return PHONE_KEYS.indexOf(normKey(f)) !== -1; });
+      if (!hasPhoneCol) {
+        showErr(uploadErr, 'No phone column found. Expected Phone, phone_number or number_without_country_code.');
+        return;
+      }
+      res.data.forEach(function(r){ r.__ph = pickField(r, PHONE_KEYS); r.__cc = pickField(r, CC_KEYS); });
       mainData = res.data;
       uploadZone.classList.add('has-file');
       uploadIcon.textContent = '📄';
@@ -583,6 +620,7 @@ function handleFile(file) {
         '<div class="stat"><div class="stat-val">' + res.meta.fields.length + '</div><div class="stat-key">Columns</div></div>' +
         '<div class="stat"><div class="stat-val">' + mb + ' MB</div><div class="stat-key">File Size</div></div>';
       setStep(1,'done'); setStep(2,'active');
+      syncSessionBox();
       checkReady();
     },
     error: function(e){ showErr(uploadErr, 'Parse error: ' + e.message); }
@@ -595,6 +633,7 @@ document.querySelectorAll('.session-btn').forEach(function(btn){
     document.querySelectorAll('.session-btn').forEach(function(b){ b.classList.remove('selected'); });
     btn.classList.add('selected');
     chosenDay = btn.dataset.day;
+    syncSessionBox();
     if (mainData) setStep(1, 'done');
     setStep(2,'done'); setStep(3,'active');
     checkReady();
@@ -602,6 +641,46 @@ document.querySelectorAll('.session-btn').forEach(function(btn){
 });
 
 function checkReady(){ generateBtn.disabled = !(mainData && chosenDay); }
+
+// Session-name box follows the chosen template until the user types in it themselves.
+// Templates flagged sessionFromCsv (new format) take the CSV's own session value first.
+$('sessionName').addEventListener('input', function(){ sessionEdited = true; });
+function syncSessionBox() {
+  var box = $('sessionName');
+  if (!box || sessionEdited || !chosenDay) return;
+  var t = T[chosenDay], val = t.k.session || '';
+  if (t.sessionFromCsv && mainData) {
+    for (var i = 0; i < mainData.length; i++) {
+      var v = mainData[i]['session'];
+      if (v != null && String(v).trim() !== '') { val = String(v).trim(); break; }
+    }
+  }
+  box.value = val;
+}
+
+/* ── HEADER ALIASES (old + new CSV formats) ─────────────────────────── */
+function normKey(s){ return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
+var PHONE_KEYS = ['phone', 'numberwithoutcountrycode', 'phonenumber'];   // priority order
+var CC_KEYS    = ['countrycode'];                                        // CountryCode / country_code
+function pickField(row, keys) {
+  for (var ki = 0; ki < keys.length; ki++) {
+    for (var f in row) {
+      if (f.indexOf('__') === 0) continue;
+      if (normKey(f) !== keys[ki]) continue;
+      var v = row[f];
+      if (v != null && String(v).trim() !== '') return v;
+    }
+  }
+  return '';
+}
+
+// Most recent Sunday (today if Sunday) — used for file names and the new template's datetime fallback.
+function lastSundayDate() { var n = new Date(), d = new Date(n); d.setDate(n.getDate() - n.getDay()); return d; }
+function ordinalDate(d) {
+  var n = d.getDate(), sfx = ['th','st','nd','rd'], v = n % 100;
+  var months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  return n + (sfx[(v - 20) % 10] || sfx[v] || sfx[0]) + ' ' + months[d.getMonth()];
+}
 
 /* ── PHONE NORMALISATION ────────────────────────────────────────────
    Cleans the Phone column so every row ends up as a valid mobile number
@@ -723,6 +802,8 @@ function generate() {
   // Deep-clone the template so we never mutate the original T object
   var tpl = JSON.parse(JSON.stringify(T[chosenDay]));
   var maxBytes = 2 * 1024 * 1024;
+  // Which output columns carry the cleaned phone parts (old: CountryCode/Phone, new: country_code/number_without_country_code/phone_number)
+  var pm = tpl.phoneMap || { cc: 'CountryCode', national: 'Phone', full: null };
 
   // If the uploaded CSV has a certlink column, read the first non-empty value
   // and use it as the fallback default — overriding the hardcoded template link.
@@ -734,6 +815,12 @@ function generate() {
         break;
       }
     }
+  }
+
+  // New format: if the CSV has no datetime value, use last Sunday's date (e.g. "13th December").
+  if (tpl.datetimeFromSunday) {
+    var hasDt = mainData.some(function(r){ return r['datetime'] != null && String(r['datetime']).trim() !== ''; });
+    if (!hasDt) tpl.k['datetime'] = ordinalDate(lastSundayDate());
   }
 
   // Session name: whatever is typed in the box wins; blank box falls back to the
@@ -764,6 +851,7 @@ function generate() {
           out[c] = tpl.k[c] != null ? tpl.k[c] : '';
         }
       });
+      out.__ph = r.__ph; out.__cc = r.__cc;                 // raw phone parts, resolved from either header style
       return out;
     });
 
@@ -777,13 +865,15 @@ function generate() {
     var seenPhones     = {};
     var cleaned        = [];
     rows.forEach(function(r) {
-      var info = normalizePhone(r['Phone'], r['CountryCode']);
+      var info = normalizePhone(r.__ph, r.__cc);
       if (!info.valid) { invalidRemoved++; return; }        // remove invalid
       var key = info.cc + '-' + info.phone;
       if (seenPhones[key]) return;                          // remove duplicate
       seenPhones[key] = true;
-      r['CountryCode'] = info.cc;                           // split-out calling code
-      r['Phone']       = info.phone;                        // India → RIGHT(…,10)
+      r[pm.cc]       = info.cc;                             // split-out calling code
+      r[pm.national] = info.phone;                          // India → RIGHT(…,10)
+      if (pm.full) r[pm.full] = info.phone;                 // new format: phone_number
+      delete r.__ph; delete r.__cc;
       if (info.type === 'intl') intlKept++;
       cleaned.push(r);
     });
@@ -792,6 +882,7 @@ function generate() {
 
     statusText.textContent = 'Finalising…';
     var labels = {
+      sunday_morning:   'Sunday_Morning',
       sunday_afternoon: 'Sunday_Afternoon',
       sunday_evening:   'Sunday_Evening',
       monday:           'Monday',
@@ -818,15 +909,15 @@ function generate() {
       var row = {};
       // For org/fixed rows, find the matching row from mainData if it exists
       var mainRow = mainData.filter(function(mr){
-        var ni = normalizePhone(mr['Phone'], mr['CountryCode']);
+        var ni = normalizePhone(mr.__ph, mr.__cc);
         return ni.valid && ni.phone === phone;
       })[0] || {};
       tpl.cols.forEach(function(c) {
         if (c === 'Name') {
           row[c] = tpl.nameBlank ? '' : (mainRow['Name'] != null && String(mainRow['Name']).trim() !== '' ? mainRow['Name'] : (tpl.nameDefault != null ? tpl.nameDefault : 'there'));
-        } else if (c === 'Phone') {
+        } else if (c === pm.national || c === pm.full) {
           row[c] = phone;
-        } else if (c === 'CountryCode') {
+        } else if (c === pm.cc) {
           row[c] = '91';
         } else if (c === 'session' && typedSession) {
           row[c] = typedSession;
@@ -843,7 +934,7 @@ function generate() {
 
     // Remove these org phones from the regular pool
     var splitRows = rows.filter(function(r) {
-      return orgPhones.indexOf(String(r['Phone']).trim()) === -1;
+      return orgPhones.indexOf(String(r[pm.national]).trim()) === -1;
     });
     // Every output file also carries the 2 fixed org rows (plus the header),
     // so reserve their byte cost when deciding how many parts to split into —
